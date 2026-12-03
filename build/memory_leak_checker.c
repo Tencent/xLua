@@ -48,7 +48,7 @@ static int table_size (Table *h, int fast)
 
 typedef void (*TableSizeReport) (const void *p, int size);
 
-// type: 1: value of table(key is string), 2: value of table(key is number), 3: key of table, 4: metatable of table, 5: upvalue of closure
+// type: 1: value of table(key is string), 2: value of table or userdata(key is number), 3: key of table, 4: metatable of table or userdata, 5: upvalue of closure
 typedef void (*ObjectRelationshipReport) (const void *parent, const void *child, int type, const char *key, double d, const char *key2);
 
 LUA_API void xlua_report_table_size(lua_State *L, TableSizeReport cb, int fast)
@@ -63,6 +63,37 @@ LUA_API void xlua_report_table_size(lua_State *L, TableSizeReport cb, int fast)
 		}
 		p = p->next;
 	}
+}
+
+
+static void report_userdata(Udata *u, ObjectRelationshipReport cb)
+{
+	if (u->metatable != NULL)
+	{
+		cb(u, u->metatable, 4, NULL, 0, NULL);
+	}
+
+	/* userdata values can hold tables as well; without them a table that is only
+	 * reachable through a userdata is missing from the relationship graph. */
+#if LUA_VERSION_NUM >= 504
+	{
+		unsigned short i;
+		/* nuvalue is 0 for userdata without user values (Udata0), so uv[] is not read */
+		for (i = 0; i < u->nuvalue; i++)
+		{
+			const TValue *uv = &u->uv[i].uv;
+			if (ttistable(uv))
+			{
+				cb(u, gcvalue(uv), 2, NULL, (double)(i + 1), NULL);
+			}
+		}
+	}
+#elif LUA_VERSION_NUM >= 503
+	if (u->ttuv_ == LUA_TTABLE)
+	{
+		cb(u, u->user_.gc, 2, NULL, 1, NULL);
+	}
+#endif
 }
 
 
@@ -141,6 +172,11 @@ LUA_API void xlua_report_object_relationship(lua_State *L, ObjectRelationshipRep
 		{
 			Table *h = gco2t(p);
 			report_table(h, cb);
+		}
+		else if (p->tt == LUA_TUSERDATA)
+		{
+			Udata *u = gco2u(p);
+			report_userdata(u, cb);
 		}
 #if LUA_VERSION_NUM >= 504
 		else if (p->tt == LUA_VLCL)
